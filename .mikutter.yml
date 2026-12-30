@@ -4,8 +4,11 @@ depends:
   mikutter: '5.1'
   plugin:
     - activity
+    - command
     - extract
+    - gtk3
     - gui
+    - modelviewer
     - openimg
     - photo
     - score

@@ -20,6 +20,9 @@ module Plugin::Bluesky
   # トークンの有効期限が切れていて更新もできないので、ログインし直す必要がある
   class SessionExpiredError < APIError; end
 
+  # アプリパスワードに、ダイレクトメッセージの利用が許可されていない
+  class ChatNotAllowedError < APIError; end
+
   # XRPC（ https://atproto.com/specs/xrpc ）のリクエストを送る。
   # 通信が終わるまでブロックするので、メインスレッドから呼ばないこと。
   module XRPC
@@ -51,14 +54,16 @@ module Plugin::Bluesky
     # [params] クエリ。値が配列なら、同じ名前で複数回送る
     # [body] JSONとして送るHashか、そのまま送るバイト列(String)
     # [content_type] bodyがバイト列のときの、その種類
+    # [proxy] リクエストを中継してもらうサービス。サーバ自身が処理するならnil
     # ==== Return
     # [Hash] レスポンス。キーはSymbol
-    def request(service, method, nsid, token: nil, params: {}, body: nil, content_type: 'application/json')
+    def request(service, method, nsid, token: nil, params: {}, body: nil, content_type: 'application/json', proxy: nil)
       uri = URI.parse("#{service}/xrpc/#{nsid}")
       uri.query = URI.encode_www_form(params) unless params.empty?
       req = method == :post ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
       req['Accept'] = 'application/json'
       req['Authorization'] = "Bearer #{token}" if token
+      req['Atproto-Proxy'] = proxy if proxy
       if body
         req['Content-Type'] = content_type
         req.body = body.is_a?(String) ? body : JSON.generate(body)
@@ -131,6 +136,17 @@ module Plugin::Bluesky
       with_token { |token| XRPC.request(service, :post, nsid, token:, body:) }
     end
 
+    # ダイレクトメッセージは別のサービスが扱っているので、サーバに中継してもらう
+    CHAT_SERVICE = 'did:web:api.bsky.chat#bsky_chat'
+
+    def chat_get(nsid, **params)
+      chat { |token| XRPC.request(service, :get, nsid, token:, params:, proxy: CHAT_SERVICE) }
+    end
+
+    def chat_post(nsid, body)
+      chat { |token| XRPC.request(service, :post, nsid, token:, body:, proxy: CHAT_SERVICE) }
+    end
+
     # ファイルをアップロードする。レコードから参照しなければ、公開されずに消える
     # ==== Return
     # [Hash] レコードからこのファイルを参照するための値
@@ -154,6 +170,14 @@ module Plugin::Bluesky
     end
 
     private
+
+    def chat(&)
+      with_token(&)
+    rescue APIError => e
+      raise unless e.name == 'InvalidToken' && e.message.include?('Bad token method')
+      raise ChatNotAllowedError.new(e.status, nil, 'このアプリパスワードでは、ダイレクトメッセージを使えません。' \
+                                                   'ダイレクトメッセージへのアクセスを許可したアプリパスワードを発行して、アカウントを追加し直してください。')
+    end
 
     def with_token
       token = access_jwt

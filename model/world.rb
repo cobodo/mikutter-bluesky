@@ -2,6 +2,8 @@
 
 module Plugin::Bluesky
   class World < Diva::Model
+    MAX_MESSAGE_LENGTH = 1000 # ダイレクトメッセージの長さの上限
+
     register :bluesky, name: Plugin[:bluesky]._('Bluesky')
 
     field.string :id, required: true
@@ -81,6 +83,10 @@ module Plugin::Bluesky
 
     def mentions
       Stream.new(world: self, kind: 'mentions', title: Plugin[:bluesky]._('Blueskyメンション/%{handle}') % { handle: account.handle })
+    end
+
+    def messages
+      Stream.new(world: self, kind: 'messages', title: Plugin[:bluesky]._('Blueskyダイレクトメッセージ/%{handle}') % { handle: account.handle })
     end
 
     # ==== Args
@@ -163,6 +169,92 @@ module Plugin::Bluesky
       async { session.delete_record(uri) }.next { post.remove_repost(account) }
     end
 
+    # --- 他のユーザとの関係
+
+    # ==== Return
+    # [Delayer::Deferred] APIのprofileViewDetailed。関係も更新する
+    def profile(user)
+      get('app.bsky.actor.getProfile', actor: user.did).next { |view|
+        User.build(view)
+        user.relate(self, Relationship.build(view[:viewer]))
+        view
+      }
+    end
+
+    # ==== Return
+    # [Delayer::Deferred] このアカウントから見た、_user_ との関係
+    def relationship(user)
+      profile(user).next { user.relationship(self) }
+    end
+
+    def follow(user)
+      change_relationship(user) do |current|
+        # 二重にフォローしないようにする
+        current.following ? current : current.with(following: create_subject_record('app.bsky.graph.follow', user))
+      end
+    end
+
+    def unfollow(user)
+      change_relationship(user) do |current|
+        session.delete_record(current.following) if current.following
+        current.with(following: nil)
+      end
+    end
+
+    def mute(user)
+      change_relationship(user) do |current|
+        session.post('app.bsky.graph.muteActor', { actor: user.did })
+        current.with(muted: true)
+      end
+    end
+
+    def unmute(user)
+      change_relationship(user) do |current|
+        raise_managed_by_list(current.muted_by_list) if current.muted_by_list
+        session.post('app.bsky.graph.unmuteActor', { actor: user.did })
+        current.with(muted: false)
+      end
+    end
+
+    def block(user)
+      change_relationship(user) do |current|
+        current.blocking? ? current : current.with(blocking: create_subject_record('app.bsky.graph.block', user))
+      end
+    end
+
+    def unblock(user)
+      change_relationship(user) do |current|
+        # リストによるブロックのレコードを消すと、リストの他のユーザのブロックまで解除されてしまう
+        raise_managed_by_list(current.blocking_by_list) if current.blocking_by_list
+        session.delete_record(current.blocking) if current.blocking
+        current.with(blocking: nil)
+      end
+    end
+
+    # --- ダイレクトメッセージ
+
+    # ==== Args
+    # [convo] 会話 (APIのconvoView)
+    # [reply_to] 返信先のDirectMessage
+    # ==== Return
+    # [Delayer::Deferred] 送信したDirectMessage
+    def send_message(convo, body, reply_to: nil)
+      # 返信するとき、本文の先頭には宛先が入力されているが、会話の相手は決まっているので必要ない
+      body = body.sub(/\A@#{Regexp.escape(reply_to.user.handle)}(?:[[:space:]]+|\z)/, '') if reply_to
+      deliver(body) { convo }
+    end
+
+    # _user_ との会話に送信する。会話がなければ始める
+    def send_message_to(user, body)
+      deliver(body) { session.chat_get('chat.bsky.convo.getConvoForMembers', members: [user.did])[:convo] }
+    end
+
+    # ==== Return
+    # [Delayer::Deferred] _convo_ の最近のDirectMessageの配列
+    def conversation(convo)
+      async { MessageBox.fetch_messages(session, convo) }.next { |items| items.map { |item| DirectMessage.new(item, did) } }
+    end
+
     def destroy_post(post)
       async { session.delete_record(post.at_uri) }
     end
@@ -172,6 +264,54 @@ module Plugin::Bluesky
     end
 
     private
+
+    # ブロックに現在の関係を渡して別スレッドで実行し、その戻り値を新しい関係とする。
+    # 他のアプリで変更されていることがあるので、必ずサーバから取得し直したものを使う
+    def change_relationship(user)
+      async { yield Relationship.build(session.get('app.bsky.actor.getProfile', actor: user.did)[:viewer]) }.next { |changed|
+        user.relate(self, changed)
+        user
+      }
+    end
+
+    # ==== Return
+    # [String] 作ったレコードのURI
+    def create_subject_record(collection, user)
+      session.create_record(collection, { subject: user.did, createdAt: Time.now.utc.iso8601(3) })[:uri]
+    end
+
+    def raise_managed_by_list(name)
+      raise Plugin[:bluesky]._('リスト「%{name}」によるものなので、ここでは解除できません。公式アプリなどで、リストを変更してください。') % { name: }
+    end
+
+    # ==== Return
+    # [String] 送信できなかった理由。サーバのメッセージのほうが詳しければnil
+    def undeliverable_reason(error)
+      case error.name
+      when 'NotFollowedBySender', 'MessagesDisabled'
+        Plugin[:bluesky]._('相手の設定により、このアカウントからはダイレクトメッセージを送れません。')
+      when 'BlockedActor', 'BlockedSubject'
+        Plugin[:bluesky]._('ブロックしているか、ブロックされているため、ダイレクトメッセージを送れません。')
+      when 'AccountSuspended', 'RecipientNotFound'
+        Plugin[:bluesky]._('相手のアカウントが利用できない状態のため、ダイレクトメッセージを送れません。')
+      when 'ConvoLocked'
+        Plugin[:bluesky]._('この会話は、新しいメッセージを受け付けていません。')
+      end
+    end
+
+    # ブロックが返した会話に、メッセージを送信する
+    def deliver(body)
+      async do
+        convo = yield
+        message = { text: body, facets: RichText.detect(body, &method(:resolve_handle)) }
+        message.delete(:facets) if message[:facets].empty?
+        view = session.chat_post('chat.bsky.convo.sendMessage', { convoId: convo[:id], message: })
+        MessageBox::Item.new(view:, convo:, profiles: convo[:members].to_h { |profile| [profile[:did], profile] })
+      rescue APIError => e
+        reason = undeliverable_reason(e)
+        raise reason ? APIError.new(e.status, nil, reason) : e
+      end.next { |item| DirectMessage.new(item, did) }
+    end
 
     # ==== Args
     # [media] 添付する画像を表す値。なければnil

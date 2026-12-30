@@ -7,7 +7,11 @@ Plugin.create(:bluesky) do
           name: _('画像を付けてBlueskyに投稿する'),
           condition: ->(opt) {
             opt.world.is_a?(Plugin::Bluesky::World) && opt.widget.editable? &&
-              gtk_postbox(opt.widget)&.then { |postbox| compose?(opt.world, reply_to_of(postbox), body: '') }
+              gtk_postbox(opt.widget)&.then { |postbox|
+                # ダイレクトメッセージには、画像を付けられない
+                reply_to = reply_to_of(postbox)
+                !reply_to.is_a?(Plugin::Bluesky::DirectMessage) && compose?(opt.world, reply_to, body: '')
+              }
           },
           visible: true,
           icon: Skin[:post],

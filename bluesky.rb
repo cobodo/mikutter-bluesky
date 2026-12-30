@@ -45,11 +45,14 @@ require_relative 'rich_text'
 require_relative 'inbox'
 require_relative 'image_file'
 require_relative 'saved_feeds'
+require_relative 'relationship'
+require_relative 'message_box'
 require_relative 'score'
 require_relative 'model/user'
 require_relative 'model/post'
 require_relative 'model/repost'
 require_relative 'model/world'
+require_relative 'model/direct_message'
 
 Plugin.create(:bluesky) do
   UserConfig[:bluesky_interval] ||= 1
@@ -68,8 +71,8 @@ Plugin.create(:bluesky) do
   end
 
   collection(:message_stream) do |message_stream|
-    subscribe(:bluesky_worlds__add).each { |world| message_stream.add(world.home, world.mentions) }
-    subscribe(:bluesky_worlds__delete).each { |world| message_stream.delete(world.home, world.mentions) }
+    subscribe(:bluesky_worlds__add).each { |world| message_stream.add(world.home, world.mentions, world.messages) }
+    subscribe(:bluesky_worlds__delete).each { |world| message_stream.delete(world.home, world.mentions, world.messages) }
   end
 
   on_world_destroy do |world|
@@ -77,7 +80,8 @@ Plugin.create(:bluesky) do
   end
 
   filter_score_filter do |model, note, yielder|
-    if model == note && model.is_a?(Plugin::Bluesky::Post) && model.score.any? { |n| !Plugin::Score.plain?(n) }
+    if model == note && (model.is_a?(Plugin::Bluesky::Post) || model.is_a?(Plugin::Bluesky::DirectMessage)) &&
+       model.score.any? { |n| !Plugin::Score.plain?(n) }
       yielder << model.score
     end
     [model, note, yielder]
@@ -150,6 +154,8 @@ end
 
 # 上で定義したイベントを使うので、最後に読み込む
 require_relative 'spell'
+require_relative 'account_actions'
+require_relative 'profile'
 require_relative 'post_with_images'
 require_relative 'feeds'
 require_relative 'polling'

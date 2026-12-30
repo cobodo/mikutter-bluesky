@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
-# ホームタイムラインと通知、フィードとリストを定期的に受信する。
+# ホームタイムラインと通知、フィードとリスト、ダイレクトメッセージを定期的に受信する。
 Plugin.create(:bluesky) do
   @generators = {} # datasource_slug => 受信しているPluggaloid::StreamGenerator
+  @message_boxes = {} # DID => Plugin::Bluesky::MessageBox
   @inboxes = {} # DID => Plugin::Bluesky::Inbox
   @failing = {} # datasource_slug => 直前の受信に失敗していればtrue
   @expired = {} # DID => ログインの有効期限が切れたことを表示済みならtrue
@@ -10,11 +11,14 @@ Plugin.create(:bluesky) do
   subscribe(:bluesky_worlds__add).each do |world|
     generate_stream(world.home) { receive_home(world) }
     generate_stream(world.mentions) { receive_notifications(world) }
+    generate_stream(world.messages) { receive_messages(world) }
   end
 
   subscribe(:bluesky_worlds__delete).each do |world|
     stop_stream(world.home)
     stop_stream(world.mentions)
+    stop_stream(world.messages)
+    @message_boxes.delete(world.did)
     @inboxes.delete(world.did)
     @expired.delete(world.did)
   end
@@ -154,6 +158,24 @@ Plugin.create(:bluesky) do
     when 'follow'
       Plugin.call(:followers_created, world, [user])
     end
+  end
+
+  # 公開されている投稿ではないので、updateやmentionなどのイベントは発生させない
+  def receive_messages(world)
+    box = @message_boxes[world.did] ||= Plugin::Bluesky::MessageBox.new
+    world.async { box.receive(world.session) }.next { |received|
+      build = ->(item) { Plugin::Bluesky::DirectMessage.new(item, world.did) }
+      notify_messages(received.arrived.map(&build))
+      received.messages.map(&build)
+    }
+  end
+
+  # 設定の「通知→ダイレクトメッセージ受信」に従って、届いたことを知らせる
+  def notify_messages(messages)
+    return if messages.empty?
+    messages.each { |m| Plugin.call(:popup_notify, m.user, m.description) } if UserConfig[:notify_direct_message]
+    sound = UserConfig[:notify_sound_direct_message].to_s
+    Plugin.call(:play_sound, sound) if !sound.empty? && File.exist?(sound)
   end
 
   def inbox_of(world)

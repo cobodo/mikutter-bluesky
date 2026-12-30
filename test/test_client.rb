@@ -21,7 +21,7 @@ class TestClient < Test::Unit::TestCase
             headers[key.downcase] = value
           end
           body = sock.read(headers['content-length'].to_i)
-          request = { method:, path:, token: headers['authorization']&.delete_prefix('Bearer '), body:, type: headers["content-type"] }
+          request = { method:, path:, token: headers['authorization']&.delete_prefix('Bearer '), body:, type: headers['content-type'], proxy: headers['atproto-proxy'] }
           requests << request
           status, response = handler.call(request)
           response = JSON.generate(response) unless response.is_a?(String)
@@ -124,6 +124,25 @@ class TestClient < Test::Unit::TestCase
       assert_equal ["bafy", data.bytesize, "image/png"], [blob.dig(:ref, :$link), blob[:size], blob[:mimeType]]
       sent = Array.new(3) { requests.pop }
       assert_equal data, sent.last[:body]
+    end
+  end
+
+  test 'ダイレクトメッセージは、別のサービスに中継してもらう' do
+    with_server(->(_) { [200, { convos: [] }] }) do |url, requests|
+      s = session(url)
+      s.chat_get('chat.bsky.convo.listConvos', limit: 1)
+      s.get('app.bsky.feed.getTimeline')
+      assert_equal ['did:web:api.bsky.chat#bsky_chat', nil], [requests.pop[:proxy], requests.pop[:proxy]]
+    end
+  end
+
+  test 'アプリパスワードにダイレクトメッセージが許可されていないことを区別する' do
+    with_server(->(_) { [400, { error: 'InvalidToken', message: 'Bad token method' }] }) do |url, _|
+      e = assert_raise(Plugin::Bluesky::ChatNotAllowedError) { session(url).chat_get('chat.bsky.convo.listConvos') }
+      assert_match(/許可したアプリパスワード/, e.message)
+    end
+    with_server(->(_) { [400, { error: 'InvalidConvo', message: 'x' }] }) do |url, _|
+      assert_instance_of Plugin::Bluesky::APIError, assert_raise(Plugin::Bluesky::APIError) { session(url).chat_get('chat.bsky.convo.getMessages') }
     end
   end
 end

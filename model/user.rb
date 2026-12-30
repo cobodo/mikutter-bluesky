@@ -61,6 +61,17 @@ module Plugin::Bluesky
       self
     end
 
+    # _world_ から見た、このユーザとの関係。まだ取得していなければnil
+    # ==== Return
+    # [Relationship]
+    def relationship(world)
+      @relationships&.[](world.did)
+    end
+
+    def relate(world, relationship)
+      (@relationships ||= {})[world.did] = relationship
+    end
+
     def perma_link
       @perma_link ||= Diva::URI.new("https://bsky.app/profile/#{did}")
     end
