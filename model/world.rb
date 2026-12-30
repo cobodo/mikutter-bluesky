@@ -87,25 +87,28 @@ module Plugin::Bluesky
     # ==== Args
     # [body] 本文
     # [reply_to] 返信先のPost。返信でなければnil
+    # [images] 添付する画像の配列。要素は { path: ファイルのパス, alt: 説明文 }
     # ==== Return
     # [Delayer::Deferred] 作られたPost
-    def post(body, reply_to: nil)
+    def post(body, reply_to: nil, images: [])
       # 返信するとき、本文の先頭には宛先が入力されているが、Blueskyでは返信先の情報があれば宛先は必要ない
       body = body.sub(/\A@#{Regexp.escape(reply_to.user.handle)}(?:[[:space:]]+|\z)/, '') if reply_to
       async {
+        embed, embed_view = upload_images(images)
         record = {
           text: body,
           createdAt: Time.now.utc.iso8601(3),
           facets: RichText.detect(body, &method(:resolve_handle)),
-          reply: reply_to&.reply_refs_to_self
+          reply: reply_to&.reply_refs_to_self,
+          embed:
         }.compact
         record.delete(:facets) if record[:facets].empty?
         created = session.create_record('app.bsky.feed.post', record)
         {
           **created,
           author: { did:, handle: account.handle, displayName: account.name, avatar: account.avatar&.to_s }.compact,
-          record:, indexedAt: record[:createdAt], likeCount: 0, repostCount: 0, viewer: {}
-        }
+          record:, embed: embed_view, indexedAt: record[:createdAt], likeCount: 0, repostCount: 0, viewer: {}
+        }.compact
       }.next { |view| Post.build(view, did) }
     end
 
@@ -143,6 +146,23 @@ module Plugin::Bluesky
     end
 
     private
+
+    # ==== Return
+    # [Array] 投稿するレコードに入れる値と、投稿した後に表示するための値。画像がなければどちらもnil
+    def upload_images(images)
+      return if images.empty?
+      raise ImageError, Plugin[:bluesky]._('画像は%{max}枚まで添付できます。') % { max: ImageFile::MAX_COUNT } if images.size > ImageFile::MAX_COUNT
+      # 途中に使えない画像があったときに無駄にならないように、全て変換できてからアップロードする
+      uploaded = images.map { |image| [ImageFile.load(image[:path]), image[:alt].to_s.strip] }.map { |file, alt|
+        { image: session.upload_blob(file.data, file.mime_type), alt:, aspectRatio: { width: file.width, height: file.height } }
+      }
+      views = uploaded.map { |image|
+        cid = image.dig(:image, :ref, :$link)
+        thumb, fullsize = %w[feed_thumbnail feed_fullsize].map { |size| "https://cdn.bsky.app/img/#{size}/plain/#{did}/#{cid}" }
+        { thumb:, fullsize:, alt: image[:alt], aspectRatio: image[:aspectRatio] }
+      }
+      [{ :$type => 'app.bsky.embed.images', images: uploaded }, { :$type => 'app.bsky.embed.images#view', images: views }]
+    end
 
     def resolve_handle(handle)
       session.get('com.atproto.identity.resolveHandle', handle:)[:did]

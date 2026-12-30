@@ -49,18 +49,19 @@ module Plugin::Bluesky
     # [nsid] メソッド名。"app.bsky.feed.getTimeline" など
     # [token] アクセストークン。不要ならnil
     # [params] クエリ。値が配列なら、同じ名前で複数回送る
-    # [body] JSONとして送るHash
+    # [body] JSONとして送るHashか、そのまま送るバイト列(String)
+    # [content_type] bodyがバイト列のときの、その種類
     # ==== Return
     # [Hash] レスポンス。キーはSymbol
-    def request(service, method, nsid, token: nil, params: {}, body: nil)
+    def request(service, method, nsid, token: nil, params: {}, body: nil, content_type: 'application/json')
       uri = URI.parse("#{service}/xrpc/#{nsid}")
       uri.query = URI.encode_www_form(params) unless params.empty?
       req = method == :post ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
       req['Accept'] = 'application/json'
       req['Authorization'] = "Bearer #{token}" if token
       if body
-        req['Content-Type'] = 'application/json'
-        req.body = JSON.generate(body)
+        req['Content-Type'] = content_type
+        req.body = body.is_a?(String) ? body : JSON.generate(body)
       end
       response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https',
                                                      open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT) { |http| http.request(req) }
@@ -128,6 +129,15 @@ module Plugin::Bluesky
 
     def post(nsid, body)
       with_token { |token| XRPC.request(service, :post, nsid, token:, body:) }
+    end
+
+    # ファイルをアップロードする。レコードから参照しなければ、公開されずに消える
+    # ==== Return
+    # [Hash] レコードからこのファイルを参照するための値
+    def upload_blob(data, mime_type)
+      with_token { |token|
+        XRPC.request(service, :post, 'com.atproto.repo.uploadBlob', token:, body: data, content_type: mime_type)
+      }[:blob]
     end
 
     # 自分のリポジトリにレコードを作る

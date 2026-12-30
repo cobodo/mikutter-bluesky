@@ -7,16 +7,22 @@ Plugin.create(:bluesky) do
     post
   end
 
-  defspell(:compose, :bluesky) do |world, body:|
-    world.post(body).next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
+  # imagesには、添付する画像を { path: ファイルのパス, alt: 説明文 } の配列で指定する
+  defspell(:compose, :bluesky) do |world, body:, images: []|
+    world.post(body, images:).next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
   end
 
-  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:|
-    world.post(body, reply_to:).next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
+  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:, images: []|
+    world.post(body, reply_to:, images:).next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
+  end
+
+  # あと何文字入力できるか。長すぎれば負の数
+  def remain_charcount_of(body)
+    300 - Plugin::Bluesky::RichText.length(body)
   end
 
   defspell(:remain_charcount, :bluesky) do |_world, body:|
-    300 - Plugin::Bluesky::RichText.length(body)
+    remain_charcount_of(body)
   end
 
   defspell(:destroy, :bluesky, :bluesky_post, condition: ->(world, post) { post.from_me?(world) }) do |world, post|

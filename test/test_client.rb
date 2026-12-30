@@ -21,7 +21,7 @@ class TestClient < Test::Unit::TestCase
             headers[key.downcase] = value
           end
           body = sock.read(headers['content-length'].to_i)
-          request = { method:, path:, token: headers['authorization']&.delete_prefix('Bearer '), body: }
+          request = { method:, path:, token: headers['authorization']&.delete_prefix('Bearer '), body:, type: headers["content-type"] }
           requests << request
           status, response = handler.call(request)
           response = JSON.generate(response) unless response.is_a?(String)
@@ -109,6 +109,21 @@ class TestClient < Test::Unit::TestCase
       s.delete_record('at://did:plc:me/app.bsky.feed.like/abc')
       assert_equal({ 'repo' => 'did:plc:me', 'collection' => 'app.bsky.feed.like', 'rkey' => 'abc' }, JSON.parse(requests.pop[:body]))
       assert_raise(ArgumentError) { s.delete_record('at://did:plc:other/app.bsky.feed.like/abc') }
+    end
+  end
+
+  def test_upload_blob_sends_bytes_and_retries_after_refresh
+    data = (0..255).to_a.pack("C*") * 40
+    handler = lambda do |r|
+      next [200, { accessJwt: "new", refreshJwt: "r2", handle: "me.test" }] if r[:path].end_with?("refreshSession")
+      next [400, { error: "ExpiredToken" }] if r[:token] == "old"
+      [200, { blob: { :$type => "blob", ref: { :$link => "bafy" }, size: r[:body].bytesize, mimeType: r[:type] } }]
+    end
+    with_server(handler) do |url, requests|
+      blob = session(url).upload_blob(data, "image/png")
+      assert_equal ["bafy", data.bytesize, "image/png"], [blob.dig(:ref, :$link), blob[:size], blob[:mimeType]]
+      sent = Array.new(3) { requests.pop }
+      assert_equal data, sent.last[:body]
     end
   end
 end
