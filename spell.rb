@@ -10,6 +10,11 @@ Plugin.create(:bluesky) do
   # ==== Args
   # [images] 添付する画像の配列。要素は { path: ファイルのパス, alt: 説明文 }
   # [quote] 引用する投稿
+  # [link_card] 真なら、本文の最初のリンクをリンクカードにする。画像があれば無視する
+  # [warning] 閲覧注意の理由を表すラベル (String)
+  # [langs] 本文の言語の配列
+  # [reply_from] 返信できる人。PostGate::REPLY_RULESのキー。返信には指定できない
+  # [quote_disabled] 引用を禁止するなら真
   compose_post = lambda do |world, body, **options|
     quote = options[:quote]
     Delayer::Deferred.next {
@@ -19,12 +24,12 @@ Plugin.create(:bluesky) do
     }.next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
   end
 
-  defspell(:compose, :bluesky) do |world, body:, images: [], quote: nil|
-    compose_post.(world, body, images:, quote:)
+  defspell(:compose, :bluesky) do |world, body:, images: [], quote: nil, link_card: false, warning: nil, langs: nil, reply_from: nil, quote_disabled: false|
+    compose_post.(world, body, images:, quote:, link_card:, warning:, langs:, reply_from:, quote_disabled:)
   end
 
-  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:, images: [], quote: nil|
-    compose_post.(world, body, reply_to:, images:, quote:)
+  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:, images: [], quote: nil, link_card: false, warning: nil, langs: nil, quote_disabled: false|
+    compose_post.(world, body, reply_to:, images:, quote:, link_card:, warning:, langs:, quote_disabled:)
   end
 
   # ==== Return

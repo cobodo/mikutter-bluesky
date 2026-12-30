@@ -106,24 +106,29 @@ module Plugin::Bluesky
     # [quote] 引用するPost。引用しなければnil
     # ==== Return
     # [Delayer::Deferred] 作られたPost
-    def post(body, reply_to: nil, images: [], quote: nil)
+    def post(body, reply_to: nil, images: [], quote: nil, link_card: false, warning: nil, langs: nil, reply_from: nil, quote_disabled: false)
+      # 返信の制限は会話の最初の投稿にしか設定できない。制限できないまま投稿してしまわないようにする
+      raise ArgumentError, 'reply_from is not available for replies' if reply_to && reply_from
       # 返信するとき、本文の先頭には宛先が入力されているが、Blueskyでは返信先の情報があれば宛先は必要ない
       body = body.sub(/\A@#{Regexp.escape(reply_to.user.handle)}(?:[[:space:]]+|\z)/, '') if reply_to
       async {
+        facets = RichText.detect(body, &method(:resolve_handle))
         media, media_view = upload_images(images)
+        media, media_view = upload_link_card(facets) if link_card && !media
         record = {
           text: body,
           createdAt: Time.now.utc.iso8601(3),
-          facets: RichText.detect(body, &method(:resolve_handle)),
+          facets: (facets unless facets.empty?),
+          langs: (langs unless langs.to_a.empty?),
+          labels: warning && { :$type => 'com.atproto.label.defs#selfLabels', values: [{ val: warning }] },
           reply: reply_to&.reply_refs_to_self,
           embed: embed_of(media, quote)
         }.compact
-        record.delete(:facets) if record[:facets].empty?
-        created = session.create_record('app.bsky.feed.post', record)
+        created = create_post(record, reply_from:, quote_disabled:)
         {
           **created,
           author: { did:, handle: account.handle, displayName: account.name, avatar: account.avatar&.to_s }.compact,
-          record:, embed: media_view, indexedAt: record[:createdAt], likeCount: 0, repostCount: 0, viewer: {}
+          record:, embed: media_view, labels: warning && [{ val: warning }], indexedAt: record[:createdAt], likeCount: 0, repostCount: 0, viewer: {}
         }.compact
       }.next { |view|
         post = Post.build(view, did)
@@ -401,11 +406,41 @@ module Plugin::Bluesky
         { image: session.upload_blob(file.data, file.mime_type), alt:, aspectRatio: { width: file.width, height: file.height } }
       }
       views = uploaded.map { |image|
-        cid = image.dig(:image, :ref, :$link)
-        thumb, fullsize = %w[feed_thumbnail feed_fullsize].map { |size| "https://cdn.bsky.app/img/#{size}/plain/#{did}/#{cid}" }
-        { thumb:, fullsize:, alt: image[:alt], aspectRatio: image[:aspectRatio] }
+        { thumb: cdn_url('feed_thumbnail', image[:image]), fullsize: cdn_url('feed_fullsize', image[:image]), **image.slice(:alt, :aspectRatio) }
       }
-      [{ :$type => 'app.bsky.embed.images', images: uploaded }, { :$type => 'app.bsky.embed.images#view', images: views }]
+      if uploaded.size <= ImageFile::MAX_COUNT_WITHOUT_GALLERY
+        [{ :$type => 'app.bsky.embed.images', images: uploaded }, { :$type => 'app.bsky.embed.images#view', images: views }]
+      else
+        gallery = 'app.bsky.embed.gallery'
+        [{ :$type => gallery, items: uploaded.map { |image| { :$type => "#{gallery}#image", **image } } },
+         { :$type => "#{gallery}#view", items: views.map { |view| { :$type => "#{gallery}#viewImage", thumbnail: view[:thumb], **view.except(:thumb) } } }]
+      end
+    end
+
+    # 本文の最初のリンクのリンクカードを作る
+    # ==== Return
+    # upload_imagesと同じ
+    def upload_link_card(facets)
+      url = RichText.first_link(facets) or raise LinkCardError, Plugin[:bluesky]._('リンクカードにするURLが、本文にありません。')
+      card = LinkCard.fetch(url)
+      thumb = session.upload_blob(card.image.data, card.image.mime_type) if card.image
+      external = card.to_h.slice(:uri, :title, :description)
+      [{ :$type => 'app.bsky.embed.external', external: { **external, thumb: }.compact },
+       { :$type => 'app.bsky.embed.external#view', external: { **external, thumb: thumb && cdn_url('feed_thumbnail', thumb) }.compact }]
+    end
+
+    def cdn_url(size, blob)
+      "https://cdn.bsky.app/img/#{size}/plain/#{did}/#{blob.dig(:ref, :$link)}"
+    end
+
+    # 投稿のレコードを作る。返信や引用を制限するなら、制限がない状態で公開されないように、まとめて作る
+    # ==== Return
+    # [Hash] 作った投稿の { uri:, cid: }
+    def create_post(record, reply_from:, quote_disabled:)
+      rkey = PostGate.generate_tid
+      gates = PostGate.records("at://#{did}/app.bsky.feed.post/#{rkey}", record[:createdAt], reply_from:, quote_disabled:)
+      return session.create_record('app.bsky.feed.post', record) if gates.empty?
+      session.create_records(rkey, { 'app.bsky.feed.post' => record, **gates }).first
     end
 
     def resolve_handle(handle)

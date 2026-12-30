@@ -66,6 +66,14 @@ module Plugin::Bluesky::RichText
     (found + mentions).sort_by { |f| f[:index][:byteStart] }
   end
 
+  # ==== Args
+  # [facets] detectの戻り値
+  # ==== Return
+  # [String] 最初のリンクのURL。なければnil
+  def first_link(facets)
+    facets.lazy.flat_map { |facet| facet[:features] }.filter_map { |feature| feature[:uri] }.first
+  end
+
   # 本文の長さ。Blueskyの文字数制限は、見た目の文字数で数える
   def length(text)
     text.each_grapheme_cluster.count

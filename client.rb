@@ -162,6 +162,19 @@ module Plugin::Bluesky
            { repo: did, collection:, record: { :$type => collection, **record } })
     end
 
+    # 自分のリポジトリに、複数のレコードをまとめて作る。どれかが作れなければ、全て作られない
+    # ==== Args
+    # [rkey] レコードキー。全てのレコードで同じものを使う
+    # [records] コレクション名 => レコード
+    # ==== Return
+    # [Array] 作ったレコードの { uri:, cid: }。 _records_ と同じ順番
+    def create_records(rkey, records)
+      writes = records.map { |collection, record|
+        { :$type => 'com.atproto.repo.applyWrites#create', collection:, rkey:, value: { :$type => collection, **record } }
+      }
+      post('com.atproto.repo.applyWrites', { repo: did, writes: })[:results].map { |result| result.slice(:uri, :cid) }
+    end
+
     # 自分のリポジトリからレコードを消す
     def delete_record(uri)
       repo, collection, rkey = uri.to_s.delete_prefix('at://').split('/', 3)
