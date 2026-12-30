@@ -12,6 +12,7 @@ depends:
     - openimg
     - photo
     - score
+    - search
     - settings
     - spell
     - uitranslator

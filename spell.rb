@@ -113,6 +113,11 @@ Plugin.create(:bluesky) do
     }
   end
 
+  # searchプラグインの検索結果のタブに表示される
+  defspell(:search, :bluesky) do |world, q:, count: 100|
+    world.search(q, count:)
+  end
+
   defspell(:around_message, :bluesky_post) do |post|
     Thread.new { post.around(true) }
   end

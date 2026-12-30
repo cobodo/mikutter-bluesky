@@ -169,6 +169,25 @@ module Plugin::Bluesky
       async { session.delete_record(uri) }.next { post.remove_repost(account) }
     end
 
+    # 投稿を新しい順に検索する
+    # ==== Args
+    # [text] 検索欄に入力された文字列
+    # [count] 最大の件数
+    # ==== Return
+    # [Delayer::Deferred] Postの配列
+    def search(text, count: 100)
+      params = SearchQuery.parse(text)
+      # allTimeを指定しなければ、最近の投稿だけが対象になる
+      get('app.bsky.feed.searchPostsV2', **params, sort: 'recent', allTime: true, limit: count.clamp(1, 100)).next { |res|
+        # サーバはミュートしているユーザの投稿も返す。投稿者を指定したときは、見ようとしているので除かない
+        views = params[:authors] ? res[:posts] : res[:posts].reject { |view| view.dig(:author, :viewer, :muted) }
+        views.map { |view| Post.build(view, did) }
+      }.trap { |err|
+        err = Plugin[:bluesky]._('期間を指定するときは、検索する語句も入力してください。') if err.is_a?(APIError) && err.status == 400 && SearchQuery.period_only?(params)
+        Delayer::Deferred.fail(err)
+      }
+    end
+
     # --- 他のユーザとの関係
 
     # ==== Return
