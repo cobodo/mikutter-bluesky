@@ -39,6 +39,9 @@ module Plugin::Bluesky
       dated.filter_map { |time, key, n| n if time > previous || time == previous && !previous_keys.include?(key) }
     end
 
+    # 通知を一度でも受信していれば真
+    def notifications_received? = !@latest.nil?
+
     private
 
     # 最初の受信で通知が1件もなければ、次からは全て新しい通知になる

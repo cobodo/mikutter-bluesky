@@ -8,6 +8,10 @@ Plugin.create(:bluesky) do
   @inboxes = {} # DID => Plugin::Bluesky::Inbox
   @lives = {} # datasource_slug => 新しい投稿があればすぐに受信するための、Plugin::Bluesky::LiveUpdate
   @failing = {} # datasource_slug => 直前の受信に失敗していればtrue
+  # 通知のreason => past_notificationsイベントに渡すkind
+  @past_notification_kinds = {
+    'mention' => :mention, 'reply' => :mention, 'quote' => :quoted, 'like' => :favorite, 'repost' => :share, 'follow' => :followers_created
+  }.freeze
   @expired = {} # DID => ログインの有効期限が切れたことを表示済みならtrue
 
   subscribe(:bluesky_worlds__add).each do |world|
@@ -152,19 +156,34 @@ Plugin.create(:bluesky) do
 
   # 通知を受信して、メンションと返信と引用を返す。
   # 前回の受信より後に届いた通知は、イベントを発生させて知らせる。
+  # 最初に受信したときは、以前から届いていた通知として、アクティビティに記録するだけにする。
   def receive_notifications(world)
     inbox = inbox_of(world)
     world.get('app.bsky.notification.listNotifications', limit: 50).next { |res|
       notifications = res[:notifications]
+      past = inbox.notifications_received? ? [] : notifications
       arrived = inbox.arrived_notifications(notifications)
       posts = notifications.select { |n| %w[mention reply quote].include?(n[:reason]) }.map { |n| n[:uri] }
-      subjects = arrived.select { |n| %w[like repost].include?(n[:reason]) }.map { |n| n[:reasonSubject] }
+      subjects = (past + arrived).select { |n| %w[like repost].include?(n[:reason]) }.map { |n| n[:reasonSubject] }
       Plugin::Bluesky::Post.fetch(world, (posts + subjects).compact).next { |fetched|
         dictionary = fetched.to_h { |post| [post.at_uri, post] }
         arrived.reverse_each { |n| notify_arrival(world, n, dictionary) }
+        record_past(world, past, dictionary)
         dictionary.values_at(*posts).compact
       }
     }
+  end
+
+  # 以前から届いていた通知を、ポップアップなどで知らせずに記録する
+  def record_past(world, notifications, posts)
+    past = notifications.filter_map do |n|
+      kind = @past_notification_kinds[n[:reason]] or next
+      message = posts[%i[favorite share].include?(kind) ? n[:reasonSubject] : n[:uri]]
+      # 投稿が削除されていることがある
+      next unless message || kind == :followers_created
+      { kind:, user: Plugin::Bluesky::User.build(n[:author]), message:, date: Time.iso8601(n[:indexedAt]).localtime }
+    end
+    Plugin.call(:past_notifications, world, past) unless past.empty?
   end
 
   def notify_arrival(world, notification, posts)

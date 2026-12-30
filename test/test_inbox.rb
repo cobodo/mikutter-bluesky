@@ -36,6 +36,12 @@ class TestInbox < Test::Unit::TestCase
     assert_equal ['a'], ids(@inbox.arrived_notifications([n('a', 1)]))
   end
 
+  test '通知を受信したことがあるかを見分ける' do
+    assert_false @inbox.notifications_received?
+    @inbox.arrived_notifications([])
+    assert_true @inbox.notifications_received?
+  end
+
   test '受信済みの投稿を見分け、古いものから忘れる' do
     a = Message.new(uri: 'a')
     assert_equal [a], @inbox.unseen_posts([a])
