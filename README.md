@@ -26,6 +26,7 @@ git clone https://github.com/cobodo/mikutter-bluesky.git ~/.mikutter/plugin/blue
 - ホームタイムラインの表示
 - メンション、返信、引用の表示
 - 画像の投稿（1つの投稿に4枚まで、ALTも付けられます）
+- 引用しての投稿（投稿を右クリックして「引用して投稿」）
 - いいね、リポスト、フォローの通知
 - テキストの投稿と返信（URL、メンション、ハッシュタグはリンクになります）
 - いいね、リポストとその取り消し（選択中のBlueskyのアカウントで行います）
@@ -38,7 +39,7 @@ git clone https://github.com/cobodo/mikutter-bluesky.git ~/.mikutter/plugin/blue
 ### 画像の投稿
 
 投稿欄を右クリックして「画像を付けてBlueskyに投稿する」を選びます。
-返信するときも使えます。
+返信や引用をするときも使えます。
 
 画像は投稿する前に作り直すので、撮影場所などのメタデータは公開されません。
 2MBを超える画像は、JPEGに変換したり縮小したりします。
@@ -47,7 +48,6 @@ git clone https://github.com/cobodo/mikutter-bluesky.git ~/.mikutter/plugin/blue
 
 - 動画や、アニメーションする画像の投稿
 - 動画の再生
-- 引用しての投稿
 - フィード、リスト、検索
 - フォロー、ミュート、ブロックの操作
 - ダイレクトメッセージ

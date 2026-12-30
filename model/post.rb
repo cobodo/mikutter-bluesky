@@ -89,6 +89,7 @@ module Plugin::Bluesky
       @reposts = {}
       @liked_by = Set.new
       @reposted_by = Set.new
+      @quote_disabled = Set.new # この投稿を引用できない、自分のアカウントのDID
       super(attributes(view))
       apply_viewer(view[:viewer], did)
       self.class.store(self)
@@ -142,6 +143,18 @@ module Plugin::Bluesky
 
     def quoting_messages(_force_retrieve = false)
       [@quoted].compact
+    end
+
+    # この投稿が _post_ を引用していることを記録する。
+    # 自分が投稿した直後の、サーバから引用元の情報を受け取っていないときに使う
+    def quote!(post)
+      @quoted = post
+      self
+    end
+
+    # _world_ でこの投稿を引用できるなら真。投稿者は、後から引用を禁止できる
+    def quotable?(world)
+      !@quote_disabled.include?(world.did)
     end
 
     # リポストするとき、対象になる投稿
@@ -343,6 +356,7 @@ module Plugin::Bluesky
 
     def apply_viewer(viewer, did)
       return unless did && viewer.is_a?(Hash)
+      viewer[:embeddingDisabled] ? @quote_disabled << did : @quote_disabled.delete(did)
       me = User.find_by_did(did)
       { like: [@likes, @liked_by], repost: [@reposts, @reposted_by] }.each do |key, (uris, users)|
         if viewer[key]

@@ -27,7 +27,8 @@ Plugin.create(:bluesky) do
       next post_with_images(world, postbox, values, error_msg) if error_msg
       # 投稿が終わるまで、投稿欄を操作できないようにする
       postbox.__send__(:start_post)
-      compose(world, reply_to_of(postbox), body: values[:body].to_s, images: selected_images(values)).next {
+      compose(world, reply_to_of(postbox), body: values[:body].to_s, images: selected_images(values),
+                                          quote: postbox.instance_variable_get(:@quote)).next {
         close_postbox(postbox)
       }.trap { |err|
         postbox.__send__(:end_post)

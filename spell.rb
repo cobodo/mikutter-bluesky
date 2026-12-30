@@ -7,13 +7,49 @@ Plugin.create(:bluesky) do
     post
   end
 
-  # imagesには、添付する画像を { path: ファイルのパス, alt: 説明文 } の配列で指定する
-  defspell(:compose, :bluesky) do |world, body:, images: []|
-    world.post(body, images:).next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
+  # ==== Args
+  # [images] 添付する画像の配列。要素は { path: ファイルのパス, alt: 説明文 }
+  # [quote] 引用する投稿
+  compose_post = lambda do |world, body, **options|
+    quote = options[:quote]
+    Delayer::Deferred.next {
+      # 引用元がないまま投稿してしまわないようにする
+      Delayer::Deferred.fail(_('Bluesky以外の投稿は引用できません。')) if quote && !quote.is_a?(Plugin::Bluesky::Post)
+      +world.post(body, **options)
+    }.next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
   end
 
-  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:, images: []|
-    world.post(body, reply_to:, images:).next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
+  defspell(:compose, :bluesky) do |world, body:, images: [], quote: nil|
+    compose_post.(world, body, images:, quote:)
+  end
+
+  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:, images: [], quote: nil|
+    compose_post.(world, body, reply_to:, images:, quote:)
+  end
+
+  # ==== Return
+  # [Post] リポストなら、リポストされた投稿。Blueskyの投稿でなければnil
+  def original_post(message)
+    message = message.post if message.is_a?(Plugin::Bluesky::Repost)
+    message if message.is_a?(Plugin::Bluesky::Post)
+  end
+
+  command(:bluesky_quote_post,
+          name: _('引用して投稿'),
+          condition: ->(opt) {
+            opt.world.is_a?(Plugin::Bluesky::World) && opt.messages.size == 1 && original_post(opt.messages.first)
+          },
+          visible: true,
+          icon: Skin[:quote],
+          role: :timeline) do |opt|
+    opt.world.quotable_post(original_post(opt.messages.first)).next { |post|
+      opt.widget.create_postbox(quote: post)
+    }.trap { |err|
+      dialog(_('引用して投稿')) {
+        label _('この投稿は引用できません')
+        label err.to_s
+      }
+    }
   end
 
   # あと何文字入力できるか。長すぎれば負の数
