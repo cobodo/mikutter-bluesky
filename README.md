@@ -5,7 +5,7 @@
 ## インストール
 
 ```
-git clone <このリポジトリのURL> ~/.mikutter/plugin/bluesky
+git clone https://github.com/cobodo/mikutter-bluesky.git ~/.mikutter/plugin/bluesky
 ```
 
 ディレクトリ名は`bluesky`にしてください。
