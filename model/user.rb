@@ -20,6 +20,9 @@ module Plugin::Bluesky
 
     alias idname handle
 
+    # 自己紹介。検索結果など、一部のAPIからしか得られないので、なければnil
+    attr_accessor :bio
+
     @storage = WeakStorage.new(String, User, name: 'bluesky-user')
 
     class << self

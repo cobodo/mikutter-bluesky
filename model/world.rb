@@ -188,6 +188,20 @@ module Plugin::Bluesky
       }
     end
 
+    # ユーザを検索する
+    # ==== Return
+    # [Delayer::Deferred] Userの配列
+    def search_users(text, count: 50)
+      get('app.bsky.actor.searchActors', q: text.gsub(/[[:space:]]+/, ' ').strip, limit: count).next { |res|
+        res[:actors].map do |view|
+          user = User.build(view)
+          user.bio = view[:description]
+          user.relate(self, Relationship.build(view[:viewer]))
+          user
+        end
+      }
+    end
+
     # --- 他のユーザとの関係
 
     # ==== Return

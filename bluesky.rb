@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
+require 'cgi'
 require 'digest'
 require 'erb'
 require 'open-uri'
+require 'securerandom'
 require 'time'
 
 module Plugin::Bluesky
@@ -54,6 +56,7 @@ require_relative 'model/post'
 require_relative 'model/repost'
 require_relative 'model/world'
 require_relative 'model/direct_message'
+require_relative 'model/user_search'
 
 Plugin.create(:bluesky) do
   UserConfig[:bluesky_interval] ||= 1
@@ -157,6 +160,7 @@ end
 require_relative 'spell'
 require_relative 'account_actions'
 require_relative 'profile'
+require_relative 'user_search'
 require_relative 'post_with_images'
 require_relative 'feeds'
 require_relative 'polling'
