@@ -1,15 +1,17 @@
 # frozen_string_literal: true
 
 # ホームタイムラインと通知、フィードとリスト、ダイレクトメッセージを定期的に受信する。
+# ホームタイムラインは、新しい投稿があると知らされたときにも受信する。
 Plugin.create(:bluesky) do
   @generators = {} # datasource_slug => 受信しているPluggaloid::StreamGenerator
   @message_boxes = {} # DID => Plugin::Bluesky::MessageBox
   @inboxes = {} # DID => Plugin::Bluesky::Inbox
+  @lives = {} # datasource_slug => 新しい投稿があればすぐに受信するための、Plugin::Bluesky::LiveUpdate
   @failing = {} # datasource_slug => 直前の受信に失敗していればtrue
   @expired = {} # DID => ログインの有効期限が切れたことを表示済みならtrue
 
   subscribe(:bluesky_worlds__add).each do |world|
-    generate_stream(world.home) { receive_home(world) }
+    generate_stream(world.home, live: true) { receive_home(world) }
     generate_stream(world.mentions) { receive_notifications(world) }
     generate_stream(world.messages) { receive_messages(world) }
   end
@@ -32,36 +34,67 @@ Plugin.create(:bluesky) do
   # StreamGeneratorは、tagsを付けて作ってもdetach(tag)では止まらないので、直接止める
   def stop_stream(stream)
     @generators.delete(stream.datasource_slug)&.detach
+    @lives.delete(stream.datasource_slug)&.stop
     @failing.delete(stream.datasource_slug)
   end
 
+  on_userconfig_modify do |key, value|
+    next unless key == :bluesky_streaming
+    @lives.each_value { |live| value ? live.start : live.stop }
+  end
+
   # _stream_ を使っている抽出タブがある間、ブロックを定期的に呼び出して、その結果を流す
-  def generate_stream(stream, &receive)
+  # ==== Args
+  # [live] フォローしているユーザの新しい投稿があったときにも、すぐに呼び出すならtrue
+  def generate_stream(stream, live: false, &receive)
     @generators[stream.datasource_slug] = generate(:extract_receive_message, stream.datasource_slug) do |stream_input|
+      update = start_live_update(stream, stream_input, &receive) if live
       Delayer::Deferred.next do
         wait_count = Float::INFINITY
         until stream_input.die?
           wait_count += 1
           if wait_count >= UserConfig[:bluesky_interval]
             wait_count = 0
-            messages = +receive.call.next { |result|
-              @failing[stream.datasource_slug] = false
-              result
-            }.trap { |err|
-              # 通信している間に、抽出タブやアカウントが削除されていることがある
-              receive_failed(stream.world, stream.datasource_slug, stream.title, err) unless stream_input.die?
-              []
-            }
-            stream_input.bulk_add(messages)
+            +receive_to(stream, stream_input, &receive)
           end
           +Delayer::Deferred.sleep(60)
         end
       rescue Pluggaloid::NoReceiverError
         # このデータソースを使っている抽出タブがなくなった
+      ensure
+        update&.stop
+        @lives.delete(stream.datasource_slug) if update && @lives[stream.datasource_slug].equal?(update)
       end.trap do |err|
         Delayer.new { raise err }
       end
     end
+  end
+
+  # 1回受信して、その結果を流す
+  def receive_to(stream, stream_input, &receive)
+    receive.call.next { |result|
+      @failing[stream.datasource_slug] = false
+      result
+    }.trap { |err|
+      # 通信している間に、抽出タブやアカウントが削除されていることがある
+      receive_failed(stream.world, stream.datasource_slug, stream.title, err) unless stream_input.die?
+      []
+    }.next { |messages| stream_input.bulk_add(messages) }
+  end
+
+  def start_live_update(stream, stream_input, &receive)
+    @lives[stream.datasource_slug]&.stop
+    update = @lives[stream.datasource_slug] = Plugin::Bluesky::LiveUpdate.new(stream.world) do
+      if stream_input.die?
+        update.stop
+      else
+        receive_to(stream, stream_input, &receive).trap do |err|
+          Delayer.new { raise err } unless err.is_a?(Pluggaloid::NoReceiverError)
+        end
+      end
+    end
+    update.start if UserConfig[:bluesky_streaming]
+    update
   end
 
   # 通信できない間、受信のたびに同じエラーを表示しないように、最初の1回だけ表示する

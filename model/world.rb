@@ -204,6 +204,22 @@ module Plugin::Bluesky
 
     # --- 他のユーザとの関係
 
+    # フォローしているユーザのDIDを、_limit_ 人まで取得する。
+    # 通信が終わるまでブロックするので、メインスレッドから呼ばないこと
+    # ==== Return
+    # [Array<String>]
+    def follow_dids(limit)
+      dids = []
+      cursor = nil
+      loop do
+        res = session.get('com.atproto.repo.listRecords', repo: did, collection: 'app.bsky.graph.follow',
+                                                          limit: 100, **{ cursor: }.compact)
+        dids.concat(res[:records].filter_map { |record| record.dig(:value, :subject) })
+        cursor = res[:cursor]
+        return dids.first(limit) if !cursor || res[:records].empty? || dids.size >= limit
+      end
+    end
+
     # ==== Return
     # [Delayer::Deferred] APIのprofileViewDetailed。関係も更新する
     def profile(user)

@@ -50,6 +50,9 @@ require_relative 'saved_feeds'
 require_relative 'relationship'
 require_relative 'search_query'
 require_relative 'message_box'
+require_relative 'jetstream'
+require_relative 'refresh_schedule'
+require_relative 'live_update'
 require_relative 'score'
 require_relative 'model/user'
 require_relative 'model/post'
@@ -60,6 +63,7 @@ require_relative 'model/user_search'
 
 Plugin.create(:bluesky) do
   UserConfig[:bluesky_interval] ||= 1
+  UserConfig[:bluesky_streaming] = true if UserConfig[:bluesky_streaming].nil?
 
   # すべてのBlueskyのWorld
   defevent :bluesky_worlds, prototype: [Pluggaloid::COLLECT]
@@ -93,6 +97,7 @@ Plugin.create(:bluesky) do
 
   settings _('Bluesky') do
     adjustment(_('受信する間隔（分）'), :bluesky_interval, 1, 60)
+    boolean(_('ホームタイムラインの新しい投稿をすぐに受信する'), :bluesky_streaming)
   end
 
   # アカウントを追加したら、対応する抽出タブを作る
