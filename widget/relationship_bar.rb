@@ -22,12 +22,18 @@ module Plugin::Bluesky
       super(:horizontal, 8)
       @world = world
       @user = user
-      pack_start(Gtk::WebIcon.new(world.icon, ICON_SIZE).set_tooltip_text(world.title), expand: false)
+      icon = Gtk::WebIcon.new(world.icon, ICON_SIZE).set_tooltip_text(world.title)
+      icon.valign = :start
+      pack_start(icon, expand: false)
       @status = Gtk::Label.new(user.me?(world) ? _('それはあなたです！') : _('関係を取得中'))
       @status.halign = :start
-      pack_start(@status, expand: false)
+      @status.xalign = 0
+      @status.wrap = true
       @buttons = user.me?(world) ? {} : ACTIONS.keys.to_h { |name| [name, action_button(name)] }
-      @buttons.each_value { |button| pack_start(button, expand: false) }
+      body = Gtk::Box.new(:vertical, 4)
+      body.pack_start(@status, expand: false)
+      body.pack_start(button_area, expand: false) unless @buttons.empty?
+      pack_start(body, expand: true, fill: true)
     end
 
     # 分かっている関係を画面に反映する
@@ -35,7 +41,7 @@ module Plugin::Bluesky
       relationship = @user.relationship(@world)
       return if destroyed? || @buttons.empty? || relationship.nil?
       @status.text = status_of(relationship)
-      @buttons.each { |name, button| button.visible = ACTIONS[name].(relationship) }
+      @buttons.each { |name, button| button.parent.visible = ACTIONS[name].(relationship) }
     end
 
     # 関係を取得できなかった
@@ -45,10 +51,26 @@ module Plugin::Bluesky
 
     private
 
-    # 関係が分かるまでは表示しない
+    # タブの幅が狭ければ、ボタンを折り返して並べる
+    def button_area
+      area = Gtk::FlowBox.new
+      area.selection_mode = :none
+      area.max_children_per_line = ACTIONS.size
+      area.column_spacing = area.row_spacing = 4
+      @buttons.each_value do |button|
+        # ボタンだけを隠すと隙間が残るので、入れ物ごと隠す。関係が分かるまでは表示しない
+        child = Gtk::FlowBoxChild.new
+        child.can_focus = false
+        child.add(button)
+        button.show
+        child.no_show_all = true
+        area.add(child)
+      end
+      area
+    end
+
     def action_button(name)
       button = Gtk::Button.new(label: action_labels[name])
-      button.no_show_all = true
       button.ssc(:clicked) do
         execute(name)
         false
