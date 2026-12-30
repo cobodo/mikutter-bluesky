@@ -1,0 +1,20 @@
+---
+slug: :bluesky
+depends:
+  mikutter: '5.1'
+  plugin:
+    - activity
+    - extract
+    - gui
+    - openimg
+    - photo
+    - score
+    - settings
+    - spell
+    - uitranslator
+    - web
+    - world
+version: '0.1'
+author: cobodo
+name: Bluesky
+description: mikutterでBlueskyへ接続するworldプラグイン。
