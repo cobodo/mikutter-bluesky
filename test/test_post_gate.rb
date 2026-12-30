@@ -14,13 +14,18 @@ class TestPostGate < Test::Unit::TestCase
     assert_equal(
       { 'app.bsky.feed.threadgate' => { post: 'at://p', createdAt: 'now', allow: [{ :$type => 'app.bsky.feed.threadgate#followerRule' }] },
         'app.bsky.feed.postgate' => { post: 'at://p', createdAt: 'now', embeddingRules: [{ :$type => 'app.bsky.feed.postgate#disableRule' }] } },
-      Gate.records('at://p', 'now', reply_from: :followers, quote_disabled: true)
+      Gate.records('at://p', 'now', reply_rules: Gate::REPLY_RULES[:followers], quote_disabled: true)
     )
-    assert_equal [], Gate.records('at://p', 'now', reply_from: :nobody)['app.bsky.feed.threadgate'][:allow]
+    assert_equal [], Gate.records('at://p', 'now', reply_rules: Gate::REPLY_RULES[:nobody])['app.bsky.feed.threadgate'][:allow]
   end
 
-  test '知らない制限なら、制限しないまま続けない' do
-    assert_raise(KeyError) { Gate.records('at://p', 'now', reply_from: :unknown) }
+  test 'サーバに保存されている既定値を読み取る' do
+    pref = ->(**value) { Gate.defaults([{ :$type => 'app.bsky.actor.defs#adultContentPref' }, { :$type => 'app.bsky.actor.defs#postInteractionSettingsPref', **value }]) }
+    assert_equal Gate::Defaults.new(reply_rules: nil, quote_disabled: false), Gate.defaults([])
+    assert_equal Gate::Defaults.new(reply_rules: nil, quote_disabled: false), pref.(postgateEmbeddingRules: [])
+    assert_equal Gate::Defaults.new(reply_rules: [], quote_disabled: true),
+                 pref.(threadgateAllowRules: [], postgateEmbeddingRules: [{ :$type => 'app.bsky.feed.postgate#disableRule' }])
+    assert_equal :following, Gate::REPLY_RULES.key(pref.(threadgateAllowRules: [{ :$type => 'app.bsky.feed.threadgate#followingRule' }]).reply_rules)
   end
 
   test 'TIDは仕様の形式で、日時の順に並ぶ' do

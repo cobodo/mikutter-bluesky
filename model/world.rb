@@ -106,12 +106,13 @@ module Plugin::Bluesky
     # [quote] 引用するPost。引用しなければnil
     # ==== Return
     # [Delayer::Deferred] 作られたPost
-    def post(body, reply_to: nil, images: [], quote: nil, link_card: false, warning: nil, langs: nil, reply_from: nil, quote_disabled: false)
+    def post(body, reply_to: nil, images: [], quote: nil, link_card: false, warning: nil, langs: nil, reply_from: nil, quote_disabled: nil)
       # 返信の制限は会話の最初の投稿にしか設定できない。制限できないまま投稿してしまわないようにする
       raise ArgumentError, 'reply_from is not available for replies' if reply_to && reply_from
       # 返信するとき、本文の先頭には宛先が入力されているが、Blueskyでは返信先の情報があれば宛先は必要ない
       body = body.sub(/\A@#{Regexp.escape(reply_to.user.handle)}(?:[[:space:]]+|\z)/, '') if reply_to
       async {
+        reply_rules, quote_disabled = interaction_rules(reply_to, reply_from, quote_disabled)
         facets = RichText.detect(body, &method(:resolve_handle))
         media, media_view = upload_images(images)
         media, media_view = upload_link_card(facets) if link_card && !media
@@ -124,7 +125,7 @@ module Plugin::Bluesky
           reply: reply_to&.reply_refs_to_self,
           embed: embed_of(media, quote)
         }.compact
-        created = create_post(record, reply_from:, quote_disabled:)
+        created = create_post(record, reply_rules:, quote_disabled:)
         {
           **created,
           author: { did:, handle: account.handle, displayName: account.name, avatar: account.avatar&.to_s }.compact,
@@ -134,6 +135,13 @@ module Plugin::Bluesky
         post = Post.build(view, did)
         quote ? post.quote!(quote) : post
       }
+    end
+
+    # Blueskyの設定で決めている、返信や引用の制限の既定値を取得する
+    # ==== Return
+    # [Delayer::Deferred] PostGate::Defaults
+    def interaction_defaults
+      async { fetch_interaction_defaults }
     end
 
     # _post_ を引用できるか、サーバに問い合わせて確かめる。
@@ -433,12 +441,26 @@ module Plugin::Bluesky
       "https://cdn.bsky.app/img/#{size}/plain/#{did}/#{blob.dig(:ref, :$link)}"
     end
 
+    # 指定されていない制限は、アカウントの既定値に従う。
+    # 既定値がわからないときは、制限しないまま公開してしまわないように、投稿しない
+    # ==== Return
+    # [Array] 返信できる人を表すルールと、引用を禁止するかどうか
+    def interaction_rules(reply_to, reply_from, quote_disabled)
+      defaults = fetch_interaction_defaults if quote_disabled.nil? || reply_from.nil? && !reply_to
+      reply_rules = reply_from ? PostGate::REPLY_RULES.fetch(reply_from) : (defaults.reply_rules unless reply_to)
+      [reply_rules, quote_disabled.nil? ? defaults.quote_disabled : quote_disabled]
+    end
+
+    def fetch_interaction_defaults
+      PostGate.defaults(session.get('app.bsky.actor.getPreferences')[:preferences])
+    end
+
     # 投稿のレコードを作る。返信や引用を制限するなら、制限がない状態で公開されないように、まとめて作る
     # ==== Return
     # [Hash] 作った投稿の { uri:, cid: }
-    def create_post(record, reply_from:, quote_disabled:)
+    def create_post(record, reply_rules:, quote_disabled:)
       rkey = PostGate.generate_tid
-      gates = PostGate.records("at://#{did}/app.bsky.feed.post/#{rkey}", record[:createdAt], reply_from:, quote_disabled:)
+      gates = PostGate.records("at://#{did}/app.bsky.feed.post/#{rkey}", record[:createdAt], reply_rules:, quote_disabled:)
       return session.create_record('app.bsky.feed.post', record) if gates.empty?
       session.create_records(rkey, { 'app.bsky.feed.post' => record, **gates }).first
     end

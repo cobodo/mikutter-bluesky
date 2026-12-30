@@ -66,6 +66,8 @@ require_relative 'model/user_search'
 Plugin.create(:bluesky) do
   UserConfig[:bluesky_interval] ||= 1
   UserConfig[:bluesky_streaming] = true if UserConfig[:bluesky_streaming].nil?
+  # Blueskyのアプリと同じように、最初はOSで使っている言語にする
+  UserConfig[:bluesky_post_lang] ||= Locale.current.language.to_s
 
   # すべてのBlueskyのWorld
   defevent :bluesky_worlds, prototype: [Pluggaloid::COLLECT]
@@ -100,6 +102,7 @@ Plugin.create(:bluesky) do
   settings _('Bluesky') do
     adjustment(_('受信する間隔（分）'), :bluesky_interval, 1, 60)
     boolean(_('ホームタイムラインとリストの新しい投稿をすぐに受信する'), :bluesky_streaming)
+    select(_('投稿する言語'), :bluesky_post_lang, post_lang_labels)
   end
 
   # アカウントを追加したら、対応する抽出タブを作る

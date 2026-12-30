@@ -7,8 +7,13 @@ module Plugin::Bluesky::PostGate
   THREADGATE = 'app.bsky.feed.threadgate'
   POSTGATE = 'app.bsky.feed.postgate'
 
-  # 返信できる人 => app.bsky.feed.threadgate のallowに入れる値。空なら誰も返信できない
+  # アカウントごとにサーバに保存されている、制限の既定値。
+  # reply_rulesは返信できる人を表す、app.bsky.feed.threadgate のallowの値。空なら誰も返信できない。nilなら誰でも返信できる
+  Defaults = Data.define(:reply_rules, :quote_disabled)
+
+  # 返信できる人 => app.bsky.feed.threadgate のallowに入れる値
   REPLY_RULES = {
+    everyone: nil,
     nobody: [],
     mentioned: [{ :$type => "#{THREADGATE}#mentionRule" }],
     following: [{ :$type => "#{THREADGATE}#followingRule" }],
@@ -23,16 +28,26 @@ module Plugin::Bluesky::PostGate
   # ==== Args
   # [post_uri] 対象の投稿のURI
   # [created_at] 投稿の日時 (String)
-  # [reply_from] 返信できる人。REPLY_RULESのキー。誰でも返信できるならnil
+  # [reply_rules] 返信できる人を表す、allowの値。誰でも返信できるならnil
   # [quote_disabled] 引用を禁止するなら真
   # ==== Return
   # [Hash] コレクション名 => レコード。制限しないなら空
-  def records(post_uri, created_at, reply_from: nil, quote_disabled: false)
+  def records(post_uri, created_at, reply_rules: nil, quote_disabled: false)
     base = { post: post_uri, createdAt: created_at }
     {
-      THREADGATE => reply_from && { **base, allow: REPLY_RULES.fetch(reply_from) },
+      THREADGATE => reply_rules && { **base, allow: reply_rules },
       POSTGATE => quote_disabled ? { **base, embeddingRules: [{ :$type => "#{POSTGATE}#disableRule" }] } : nil
     }.compact
+  end
+
+  # ==== Args
+  # [preferences] getPreferencesで得られる設定の配列
+  # ==== Return
+  # [Defaults]
+  def defaults(preferences)
+    pref = Array(preferences).find { |item| item[:$type] == 'app.bsky.actor.defs#postInteractionSettingsPref' } || {}
+    Defaults.new(reply_rules: pref[:threadgateAllowRules],
+                 quote_disabled: Array(pref[:postgateEmbeddingRules]).any? { |rule| rule[:$type] == "#{POSTGATE}#disableRule" })
   end
 
   # 投稿などのレコードキーに使う、日時を元にした文字列を作る。

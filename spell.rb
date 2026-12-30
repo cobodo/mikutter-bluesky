@@ -12,24 +12,44 @@ Plugin.create(:bluesky) do
   # [quote] 引用する投稿
   # [link_card] 真なら、本文の最初のリンクをリンクカードにする。画像があれば無視する
   # [warning] 閲覧注意の理由を表すラベル (String)
-  # [langs] 本文の言語の配列
-  # [reply_from] 返信できる人。PostGate::REPLY_RULESのキー。返信には指定できない
-  # [quote_disabled] 引用を禁止するなら真
-  compose_post = lambda do |world, body, **options|
+  # [langs] 本文の言語の配列。nilなら、設定で選んでいる言語
+  # [reply_from] 返信できる人。PostGate::REPLY_RULESのキー。返信には指定できない。nilなら、Blueskyの設定の既定値
+  # [quote_disabled] 引用を禁止するなら真、許可するなら偽。nilなら、Blueskyの設定の既定値
+  compose_post = lambda do |world, body, langs:, **options|
     quote = options[:quote]
     Delayer::Deferred.next {
       # 引用元がないまま投稿してしまわないようにする
       Delayer::Deferred.fail(_('Bluesky以外の投稿は引用できません。')) if quote && !quote.is_a?(Plugin::Bluesky::Post)
-      +world.post(body, **options)
+      +world.post(body, langs: langs || [UserConfig[:bluesky_post_lang]].reject(&:empty?), **options)
     }.next { |post| posted.(world, post) }.terminate(_('Blueskyに投稿できませんでした'))
   end
 
-  defspell(:compose, :bluesky) do |world, body:, images: [], quote: nil, link_card: false, warning: nil, langs: nil, reply_from: nil, quote_disabled: false|
+  defspell(:compose, :bluesky) do |world, body:, images: [], quote: nil, link_card: false, warning: nil, langs: nil, reply_from: nil, quote_disabled: nil|
     compose_post.(world, body, images:, quote:, link_card:, warning:, langs:, reply_from:, quote_disabled:)
   end
 
-  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:, images: [], quote: nil, link_card: false, warning: nil, langs: nil, quote_disabled: false|
+  defspell(:compose, :bluesky, :bluesky_post) do |world, reply_to, body:, images: [], quote: nil, link_card: false, warning: nil, langs: nil, quote_disabled: nil|
     compose_post.(world, body, reply_to:, images:, quote:, link_card:, warning:, langs:, quote_disabled:)
+  end
+
+  # 投稿する言語の選択肢
+  # ==== Return
+  # [Hash] 言語コード => 表示する名前。指定しないなら空文字列
+  def post_lang_labels
+    labels = {
+      '' => _('指定しない'),
+      'ja' => '日本語',
+      'en' => 'English',
+      'ko' => '한국어',
+      'zh' => '中文',
+      'es' => 'Español',
+      'pt' => 'Português',
+      'fr' => 'Français',
+      'de' => 'Deutsch'
+    }
+    # OSで使っている言語が、上に書かれていないことがある
+    labels.fetch(UserConfig[:bluesky_post_lang]) { |lang| labels[lang] = lang }
+    labels
   end
 
   # ==== Return

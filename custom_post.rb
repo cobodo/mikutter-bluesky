@@ -17,7 +17,16 @@ Plugin.create(:bluesky) do
           icon: Skin[:post],
           role: :postbox) do |opt|
     postbox = gtk_postbox(opt.widget)
-    custom_post(opt.world, postbox, { body: postbox.__send__(:compose_options)[:body], lang: UserConfig[:bluesky_custom_post_lang] })
+    values = { body: postbox.__send__(:compose_options)[:body], lang: UserConfig[:bluesky_post_lang] }
+    opt.world.interaction_defaults.terminate(_('Blueskyの設定を取得できませんでした')).next { |defaults|
+      custom_post(opt.world, postbox, { **values, reply_from: reply_from_of(defaults.reply_rules), quote_disabled: defaults.quote_disabled })
+    }
+  end
+
+  # ==== Return
+  # [Symbol] 返信できる人を表す、ダイアログの選択肢。Blueskyの設定にしかない組み合わせならnil
+  def reply_from_of(reply_rules)
+    Plugin::Bluesky::PostGate::REPLY_RULES.key(reply_rules)
   end
 
   # ダイアログで詳しい内容を指定して投稿する。投稿できなければ、入力した内容を残したまま、もう一度ダイアログを表示する
@@ -29,8 +38,8 @@ Plugin.create(:bluesky) do
     quote = postbox.instance_variable_get(:@quote)
     custom_post_dialog(world, values, error_msg, reply: !!reply_to).next do |res|
       values = res.to_h
-      # 使う言語はだいたい決まっているので、次からは最初から選んでおく
-      UserConfig[:bluesky_custom_post_lang] = values[:lang]
+      # 使う言語はだいたい決まっているので、次からの投稿にも使う
+      UserConfig[:bluesky_post_lang] = values[:lang]
       error_msg = invalid_reason(values, quote)
       next custom_post(world, postbox, values, error_msg) if error_msg
       # 投稿が終わるまで、投稿欄を操作できないようにする
@@ -49,13 +58,15 @@ Plugin.create(:bluesky) do
   def custom_post_dialog(world, values, error_msg, reply:)
     max = Plugin::Bluesky::ImageFile::MAX_COUNT
     count = [values[:image_count] || Plugin::Bluesky::ImageFile::MAX_COUNT_WITHOUT_GALLERY, max].min
+    # Blueskyの設定で、ここでは選べない組み合わせにしていることがある
+    reply_from = values[:reply_from] ? reply_from_labels : { nil => _('Blueskyの設定のとおり'), **reply_from_labels }
     dialog(_('Blueskyにカスタム投稿する'), { **values, image_count: count }) {
       label error_msg if error_msg
       label _('%{handle} で投稿します。') % { handle: world.account.handle }
       multitext _('本文'), :body
       select(_('閲覧注意'), :warning, warning_labels)
-      select(_('返信できる人'), :reply_from, reply_from_labels) unless reply
-      select(_('言語'), :lang, lang_labels)
+      select(_('返信できる人'), :reply_from, reply_from) unless reply
+      select(_('言語'), :lang, post_lang_labels)
       boolean _('引用を禁止する'), :quote_disabled
       boolean _('本文の最初のURLをリンクカードにする'), :link_card
 
@@ -99,25 +110,11 @@ Plugin.create(:bluesky) do
 
   def reply_from_labels
     {
-      nil => _('誰でも'),
+      everyone: _('誰でも'),
       nobody: _('誰も返信できない'),
       mentioned: _('本文でメンションした人'),
       following: _('自分がフォローしている人'),
       followers: _('自分のフォロワー')
-    }
-  end
-
-  def lang_labels
-    {
-      nil => _('指定しない'),
-      'ja' => '日本語',
-      'en' => 'English',
-      'ko' => '한국어',
-      'zh' => '中文',
-      'es' => 'Español',
-      'pt' => 'Português',
-      'fr' => 'Français',
-      'de' => 'Deutsch'
     }
   end
 
@@ -126,7 +123,7 @@ Plugin.create(:bluesky) do
     options = {
       images: selected_images(values),
       warning: values[:warning],
-      langs: values[:lang] && [values[:lang]],
+      langs: [values[:lang]].reject(&:empty?),
       quote_disabled: !!values[:quote_disabled],
       link_card: !!values[:link_card]
     }
