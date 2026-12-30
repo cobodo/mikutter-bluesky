@@ -151,45 +151,61 @@ class TestJetstream < Test::Unit::TestCase
     { 'did' => did, 'kind' => 'commit', 'commit' => { 'collection' => collection, 'operation' => operation } }
   end
 
-  def jetstream(follows = [], **, &block)
-    Jetstream.new(did: 'did:plc:me', follows: -> { follows }, **, &(block || proc {}))
+  def jetstream(members = %w[did:plc:me], owner: 'did:plc:me', collection: 'app.bsky.graph.follow', **, &block)
+    audience = Jetstream::Audience.new(owner:, collection:, fetch: -> { members })
+    Jetstream.new(audience, **, &(block || proc {}))
   end
 
+  def payload(jetstream) = JSON.parse(jetstream.options)['payload']
+
   def test_classify
-    j = jetstream
+    j = jetstream(%w[did:plc:me did:plc:bob])
+    j.options
     assert_equal(:post, j.classify(event('app.bsky.feed.post', 'create')))
     assert_equal(:post, j.classify(event('app.bsky.feed.repost', 'create')))
     assert_nil(j.classify(event('app.bsky.feed.post', 'delete')))
     assert_nil(j.classify(event('app.bsky.graph.follow', 'create')))
-    assert_equal(:follows, j.classify(event('app.bsky.graph.follow', 'create', 'did:plc:me')))
-    assert_equal(:follows, j.classify(event('app.bsky.graph.follow', 'delete', 'did:plc:me')))
+    assert_equal(:members, j.classify(event('app.bsky.graph.follow', 'create', 'did:plc:me')))
+    assert_equal(:members, j.classify(event('app.bsky.graph.follow', 'delete', 'did:plc:me')))
     assert_nil(j.classify({ 'did' => 'did:plc:me', 'kind' => 'identity' }))
     assert_nil(j.classify([]))
   end
 
+  def test_owner_of_list_is_not_always_member
+    j = jetstream(%w[did:plc:bob], owner: 'did:plc:alice', collection: 'app.bsky.graph.listitem')
+    assert_equal(%w[did:plc:alice did:plc:bob], payload(j)['wantedDids'])
+    assert_include(payload(j)['wantedCollections'], 'app.bsky.graph.listitem')
+    assert_equal(:post, j.classify(event('app.bsky.feed.post', 'create')))
+    assert_nil(j.classify(event('app.bsky.feed.post', 'create', 'did:plc:alice')))
+    assert_equal(:members, j.classify(event('app.bsky.graph.listitem', 'delete', 'did:plc:alice')))
+    assert_nil(j.classify(event('app.bsky.graph.listitem', 'create')))
+  end
+
   def test_options
-    payload = JSON.parse(jetstream(%w[did:plc:bob did:plc:me did:plc:bob]).options)['payload']
-    assert_equal(%w[did:plc:me did:plc:bob], payload['wantedDids'])
-    assert_equal(%w[did:plc:me], JSON.parse(jetstream.options)['payload']['wantedDids'])
+    assert_equal(%w[did:plc:me did:plc:bob], payload(jetstream(%w[did:plc:bob did:plc:me did:plc:bob]))['wantedDids'])
+    # 空にすると、全員の投稿が届いてしまう
+    assert_equal(%w[did:plc:me], payload(jetstream([]))['wantedDids'])
     many = Array.new(12_000) { |i| "did:plc:#{i}" }
-    assert_equal(10_000, JSON.parse(jetstream(many).options)['payload']['wantedDids'].size)
+    assert_equal(10_000, payload(jetstream(many))['wantedDids'].size)
   end
 
   def test_notifies_and_follows_changes
     received = Thread::Queue.new
     server = FakeWebSocketServer.new do |socket|
       received << FakeWebSocketServer.read(socket).last
+      follow = JSON.generate(event('app.bsky.graph.follow', 'create', 'did:plc:me'))
       ['{broken', JSON.generate(event('app.bsky.feed.like', 'create')), JSON.generate(event('app.bsky.feed.post', 'create')),
-       JSON.generate(event('app.bsky.graph.follow', 'create', 'did:plc:me'))].each { |m| socket.write(FakeWebSocketServer.frame(m)) }
+       follow, follow].each { |m| socket.write(FakeWebSocketServer.frame(m)) }
       received << FakeWebSocketServer.read(socket).last
       sleep
     end
-    follows = %w[did:plc:bob]
+    members = %w[did:plc:me did:plc:bob]
     arrivals = Thread::Queue.new
-    j = jetstream(follows, endpoints: [server.url]) { arrivals << (follows << 'did:plc:alice').size }
+    j = jetstream(members, endpoints: [server.url]) { arrivals << (members << 'did:plc:alice') }
     j.start
     Timeout.timeout(10) do
       assert_equal(%w[did:plc:me did:plc:bob], JSON.parse(received.pop)['payload']['wantedDids'])
+      # 続けて変更されても、取得し直すのは1回だけ
       assert_equal(%w[did:plc:me did:plc:bob did:plc:alice], JSON.parse(received.pop)['payload']['wantedDids'])
       2.times { arrivals.pop }
     end

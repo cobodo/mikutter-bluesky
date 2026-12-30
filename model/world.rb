@@ -209,14 +209,18 @@ module Plugin::Bluesky
     # ==== Return
     # [Array<String>]
     def follow_dids(limit)
-      dids = []
-      cursor = nil
-      loop do
-        res = session.get('com.atproto.repo.listRecords', repo: did, collection: 'app.bsky.graph.follow',
-                                                          limit: 100, **{ cursor: }.compact)
-        dids.concat(res[:records].filter_map { |record| record.dig(:value, :subject) })
-        cursor = res[:cursor]
-        return dids.first(limit) if !cursor || res[:records].empty? || dids.size >= limit
+      collect_pages(limit, 'com.atproto.repo.listRecords', repo: did, collection: 'app.bsky.graph.follow') do |res|
+        res[:records].filter_map { |record| record.dig(:value, :subject) }
+      end
+    end
+
+    # リストのメンバーのDIDを、_limit_ 人まで取得する。
+    # 通信が終わるまでブロックするので、メインスレッドから呼ばないこと
+    # ==== Return
+    # [Array<String>]
+    def list_member_dids(list_uri, limit)
+      collect_pages(limit, 'app.bsky.graph.getList', list: list_uri) do |res|
+        res[:items].filter_map { |item| item.dig(:subject, :did) }
       end
     end
 
@@ -314,6 +318,20 @@ module Plugin::Bluesky
 
     private
 
+    # 複数のページに分かれているレスポンスを、_limit_ 件に達するまで続けて取得する。
+    # ブロックは、レスポンスから必要な値の配列を取り出す
+    def collect_pages(limit, nsid, **params)
+      collected = []
+      cursor = nil
+      loop do
+        res = session.get(nsid, limit: 100, **params, **{ cursor: }.compact)
+        collected.concat(yield(res))
+        # 最後まで取得したのに、同じカーソルが返され続けても終わるようにする
+        return collected.first(limit) if !res[:cursor] || res[:cursor] == cursor || collected.size >= limit
+        cursor = res[:cursor]
+      end
+    end
+
     # ブロックに現在の関係を渡して別スレッドで実行し、その戻り値を新しい関係とする。
     # 他のアプリで変更されていることがあるので、必ずサーバから取得し直したものを使う
     def change_relationship(user)
@@ -407,6 +425,22 @@ module Plugin::Bluesky
     # ハンドルは変わることがあるので、DIDを使う
     def datasource_slug
       [:bluesky, world.did, kind, source_uri].compact.join('-').to_sym
+    end
+
+    # このStreamに流れる投稿をするユーザ
+    # ==== Return
+    # [Jetstream::Audience]
+    # [nil] ユーザでは決まらないので、新しい投稿をすぐに知ることはできない
+    def audience
+      limit = Jetstream::MAX_DIDS
+      case kind
+      when 'home'
+        Jetstream::Audience.new(owner: world.did, collection: 'app.bsky.graph.follow',
+                                fetch: -> { [world.did, *world.follow_dids(limit - 1)] })
+      when 'list'
+        Jetstream::Audience.new(owner: source_uri.delete_prefix('at://').split('/').first, collection: 'app.bsky.graph.listitem',
+                                fetch: -> { world.list_member_dids(source_uri, limit) })
+      end
     end
 
     def path

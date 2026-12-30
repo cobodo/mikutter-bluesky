@@ -1,20 +1,21 @@
 # frozen_string_literal: true
 
 module Plugin::Bluesky
-  # フォローしているユーザの新しい投稿があったときに、ブロックを呼び出す。
+  # フォローしているユーザやリストのメンバーの新しい投稿があったときに、ブロックを呼び出す。
   # 続けて投稿があったときは、間隔を空ける。
   # メソッドもブロックも、メインスレッドで呼び出す。
   class LiveUpdate
-    def initialize(world, &refresh)
-      @world = world
+    # ==== Args
+    # [audience] 誰の投稿を受信するか。Jetstream::Audience
+    def initialize(audience, &refresh)
+      @audience = audience
       @refresh = refresh
       @schedule = RefreshSchedule.new
     end
 
     def start
       return self if @jetstream
-      world = @world
-      jetstream = @jetstream = Jetstream.new(did: world.did, follows: -> { world.follow_dids(Jetstream::MAX_DIDS) }) do
+      jetstream = @jetstream = Jetstream.new(@audience) do
         Delayer.new { arrived(jetstream) }
       end
       jetstream.start

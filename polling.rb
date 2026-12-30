@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # ホームタイムラインと通知、フィードとリスト、ダイレクトメッセージを定期的に受信する。
-# ホームタイムラインは、新しい投稿があると知らされたときにも受信する。
+# ホームタイムラインとリストは、新しい投稿があると知らされたときにも受信する。
 Plugin.create(:bluesky) do
   @generators = {} # datasource_slug => 受信しているPluggaloid::StreamGenerator
   @message_boxes = {} # DID => Plugin::Bluesky::MessageBox
@@ -11,7 +11,7 @@ Plugin.create(:bluesky) do
   @expired = {} # DID => ログインの有効期限が切れたことを表示済みならtrue
 
   subscribe(:bluesky_worlds__add).each do |world|
-    generate_stream(world.home, live: true) { receive_home(world) }
+    generate_stream(world.home) { receive_home(world) }
     generate_stream(world.mentions) { receive_notifications(world) }
     generate_stream(world.messages) { receive_messages(world) }
   end
@@ -43,12 +43,11 @@ Plugin.create(:bluesky) do
     @lives.each_value { |live| value ? live.start : live.stop }
   end
 
-  # _stream_ を使っている抽出タブがある間、ブロックを定期的に呼び出して、その結果を流す
-  # ==== Args
-  # [live] フォローしているユーザの新しい投稿があったときにも、すぐに呼び出すならtrue
-  def generate_stream(stream, live: false, &receive)
+  # _stream_ を使っている抽出タブがある間、ブロックを定期的に呼び出して、その結果を流す。
+  # 新しい投稿があったことを知る方法があれば、そのときにも呼び出す
+  def generate_stream(stream, &receive)
     @generators[stream.datasource_slug] = generate(:extract_receive_message, stream.datasource_slug) do |stream_input|
-      update = start_live_update(stream, stream_input, &receive) if live
+      update = start_live_update(stream, stream_input, &receive) if stream.audience
       Delayer::Deferred.next do
         wait_count = Float::INFINITY
         until stream_input.die?
@@ -84,7 +83,7 @@ Plugin.create(:bluesky) do
 
   def start_live_update(stream, stream_input, &receive)
     @lives[stream.datasource_slug]&.stop
-    update = @lives[stream.datasource_slug] = Plugin::Bluesky::LiveUpdate.new(stream.world) do
+    update = @lives[stream.datasource_slug] = Plugin::Bluesky::LiveUpdate.new(stream.audience) do
       if stream_input.die?
         update.stop
       else

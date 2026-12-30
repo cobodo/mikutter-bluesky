@@ -97,7 +97,7 @@ Plugin.create(:bluesky) do
 
   settings _('Bluesky') do
     adjustment(_('受信する間隔（分）'), :bluesky_interval, 1, 60)
-    boolean(_('ホームタイムラインの新しい投稿をすぐに受信する'), :bluesky_streaming)
+    boolean(_('ホームタイムラインとリストの新しい投稿をすぐに受信する'), :bluesky_streaming)
   end
 
   # アカウントを追加したら、対応する抽出タブを作る
