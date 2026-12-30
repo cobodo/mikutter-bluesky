@@ -57,6 +57,13 @@ module Plugin::Bluesky
       post
     end
 
+    # 自分のリポストを取り消す
+    def destroy
+      world = Plugin.collect(:bluesky_worlds).find { |w| w.did == user.did }
+      Delayer::Deferred.next { +Plugin[:bluesky].destroy_share(world, post) }
+        .terminate(Plugin[:bluesky]._('リポストを取り消せませんでした'))
+    end
+
     def inspect
       "bluesky-repost(#{user.handle} #{post.inspect})"
     end

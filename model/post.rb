@@ -163,6 +163,12 @@ module Plugin::Bluesky
       @likes.key?(did_of(counterpart))
     end
 
+    # タイムラインの星ボタンが押されたときに呼ばれる。選択中のWorldで、いいねするか、取り消す
+    def favorite(do_favorite = true)
+      cast(do_favorite ? :favorite : :unfavorite,
+           do_favorite ? Plugin[:bluesky]._('いいねできませんでした') : Plugin[:bluesky]._('いいねを取り消せませんでした'))
+    end
+
     def favoritable?(counterpart = nil)
       !!did_of(counterpart)
     end
@@ -183,6 +189,18 @@ module Plugin::Bluesky
       @reposts.key?(did_of(counterpart))
     end
     alias retweeted? shared?
+
+    # 選択中のWorldでリポストする
+    def retweet
+      cast(:share, Plugin[:bluesky]._('リポストできませんでした'))
+    end
+
+    # 選択中のWorldによるリポスト。タイムラインのリポストボタンで取り消すときに使われる
+    def retweeted_statuses
+      world = Plugin.filtering(:world_current, nil).first
+      return [] unless world.is_a?(World) && shared?(world)
+      [Repost.new(user: world.account, post: self, created: Time.now)]
+    end
 
     def retweetable?(counterpart = nil)
       !!did_of(counterpart)
@@ -351,6 +369,11 @@ module Plugin::Bluesky
 
     def changed!
       Plugin.call(:message_modified, self)
+    end
+
+    def cast(spell, error_message)
+      world = Plugin.filtering(:world_current, nil).first
+      Delayer::Deferred.next { +Plugin[:bluesky].public_send(spell, world, self) }.terminate(error_message)
     end
 
     def did_of(counterpart)
