@@ -71,30 +71,6 @@ Plugin.create(:bluesky) do
     }
   end
 
-  # Bluesky以外のアカウントを選んだまま、いいねやリポストをしようとしたら、切り替えるように案内する。
-  # タイムラインのボタンは、対応するspellがなくても何も表示しないので、案内を表示するspellを返す
-  filter_search_spell do |yielder, name, models, optional|
-    if %i[favorite share].include?(name.to_sym) && models.size == 2
-      (post,), (world,) = models.partition { |m| m.is_a?(Plugin::Bluesky::Post) }
-      if post && world && !world.is_a?(Plugin::Bluesky::World) && Plugin.collect(:worlds).include?(world)
-        yielder << Plugin::Spell::Spell.new(name.to_sym, Set[world.class.slug, :bluesky_post], nil,
-                                            ->(w, _post) { guide_to_switch_world(w) })
-      end
-    end
-    [yielder, name, models, optional]
-  end
-
-  def guide_to_switch_world(world)
-    # 1回の操作で、いいねとリポストを両方しようとすることもあるので、同時に2つは表示しない
-    return if @guiding
-    @guiding = true
-    dialog(_('Blueskyのアカウントに切り替えてください')) {
-      label _("Blueskyの投稿へのいいねやリポストは、Blueskyのアカウントで行います。\n画面左上のアイコンから、アカウントを切り替えてください。")
-      label _('選択中のアカウント：%{title}') % { title: world.title }
-    }.next { @guiding = false }.trap { @guiding = false }
-    nil
-  end
-
   defspell(:around_message, :bluesky_post) do |post|
     Thread.new { post.around(true) }
   end
