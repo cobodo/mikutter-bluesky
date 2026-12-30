@@ -83,6 +83,15 @@ module Plugin::Bluesky
       Stream.new(world: self, kind: 'mentions', title: Plugin[:bluesky]._('Blueskyメンション/%{handle}') % { handle: account.handle })
     end
 
+    # ==== Args
+    # [source] Plugin::Bluesky::SavedFeeds::Source
+    def feed(source)
+      format = source.type == :feed ? Plugin[:bluesky]._('Blueskyフィード/%{handle}/%{name}') : Plugin[:bluesky]._('Blueskyリスト/%{handle}/%{name}')
+      # データソースを選ぶ画面では、名前が / で区切られて階層になる
+      title = format % { handle: account.handle, name: source.name.tr('/', '／') }
+      Stream.new(world: self, kind: source.type.to_s, title:, source_uri: source.uri)
+    end
+
     # 投稿する
     # ==== Args
     # [body] 本文
@@ -204,14 +213,15 @@ module Plugin::Bluesky
     field.has :world, World, required: true
     field.string :kind, required: true
     field.string :title, required: true
+    field.string :source_uri # フィードやリストの、at:// から始まるURI
 
     # ハンドルは変わることがあるので、DIDを使う
     def datasource_slug
-      :"bluesky-#{world.did}-#{kind}"
+      [:bluesky, world.did, kind, source_uri].compact.join('-').to_sym
     end
 
     def path
-      "/#{world.did}/#{kind}"
+      ['', world.did, kind, source_uri&.delete_prefix('at://')].compact.join('/')
     end
   end
 end

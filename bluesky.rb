@@ -44,6 +44,7 @@ require_relative 'client'
 require_relative 'rich_text'
 require_relative 'inbox'
 require_relative 'image_file'
+require_relative 'saved_feeds'
 require_relative 'score'
 require_relative 'model/user'
 require_relative 'model/post'
@@ -150,4 +151,5 @@ end
 # 上で定義したイベントを使うので、最後に読み込む
 require_relative 'spell'
 require_relative 'post_with_images'
+require_relative 'feeds'
 require_relative 'polling'

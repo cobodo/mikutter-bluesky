@@ -1,32 +1,42 @@
 # frozen_string_literal: true
 
-# ホームタイムラインと通知を定期的に受信する。
+# ホームタイムラインと通知、フィードとリストを定期的に受信する。
 Plugin.create(:bluesky) do
-  @tags = {} # DID => handler_tag
+  @generators = {} # datasource_slug => 受信しているPluggaloid::StreamGenerator
   @inboxes = {} # DID => Plugin::Bluesky::Inbox
   @failing = {} # datasource_slug => 直前の受信に失敗していればtrue
   @expired = {} # DID => ログインの有効期限が切れたことを表示済みならtrue
 
   subscribe(:bluesky_worlds__add).each do |world|
-    tag = @tags[world.did] = handler_tag
-    generate_stream(world.home, tag) { receive_home(world) }
-    generate_stream(world.mentions, tag) { receive_notifications(world) }
+    generate_stream(world.home) { receive_home(world) }
+    generate_stream(world.mentions) { receive_notifications(world) }
   end
 
   subscribe(:bluesky_worlds__delete).each do |world|
-    @tags.delete(world.did)&.then(&method(:detach))
+    stop_stream(world.home)
+    stop_stream(world.mentions)
     @inboxes.delete(world.did)
     @expired.delete(world.did)
-    @failing.delete(world.home.datasource_slug)
-    @failing.delete(world.mentions.datasource_slug)
+  end
+
+  subscribe(:bluesky_feeds__add).each do |stream|
+    generate_stream(stream) { receive_feed(stream) }
+  end
+
+  subscribe(:bluesky_feeds__delete).each { |stream| stop_stream(stream) }
+
+  # StreamGeneratorは、tagsを付けて作ってもdetach(tag)では止まらないので、直接止める
+  def stop_stream(stream)
+    @generators.delete(stream.datasource_slug)&.detach
+    @failing.delete(stream.datasource_slug)
   end
 
   # _stream_ を使っている抽出タブがある間、ブロックを定期的に呼び出して、その結果を流す
-  def generate_stream(stream, tag, &receive)
-    generate(:extract_receive_message, stream.datasource_slug, tags: [tag]) do |stream_input|
+  def generate_stream(stream, &receive)
+    @generators[stream.datasource_slug] = generate(:extract_receive_message, stream.datasource_slug) do |stream_input|
       Delayer::Deferred.next do
         wait_count = Float::INFINITY
-        loop do
+        until stream_input.die?
           wait_count += 1
           if wait_count >= UserConfig[:bluesky_interval]
             wait_count = 0
@@ -34,7 +44,8 @@ Plugin.create(:bluesky) do
               @failing[stream.datasource_slug] = false
               result
             }.trap { |err|
-              receive_failed(stream, err)
+              # 通信している間に、抽出タブやアカウントが削除されていることがある
+              receive_failed(stream.world, stream.datasource_slug, stream.title, err) unless stream_input.die?
               []
             }
             stream_input.bulk_add(messages)
@@ -50,18 +61,21 @@ Plugin.create(:bluesky) do
   end
 
   # 通信できない間、受信のたびに同じエラーを表示しないように、最初の1回だけ表示する
-  def receive_failed(stream, err)
+  # ==== Args
+  # [key] 何の受信に失敗したかを区別するためのキー
+  # [title] 受信できなかったものの名前
+  def receive_failed(world, key, title, err)
     warn err
     if err.is_a?(Plugin::Bluesky::SessionExpiredError)
-      # ホームと通知の両方で失敗するので、アカウントごとに1回だけ表示する
-      return if @expired[stream.world.did]
-      @expired[stream.world.did] = true
-      activity(:error, _('Blueskyのログインの有効期限が切れました (%{handle})') % { handle: stream.world.account.handle },
+      # すべての受信が失敗するので、アカウントごとに1回だけ表示する
+      return if @expired[world.did]
+      @expired[world.did] = true
+      activity(:error, _('Blueskyのログインの有効期限が切れました (%{handle})') % { handle: world.account.handle },
                description: _('アカウントを一度削除して、追加し直してください。'), exception: err)
     else
-      return if @failing[stream.datasource_slug]
-      @failing[stream.datasource_slug] = true
-      activity(:error, _('%{title}を受信できませんでした') % { title: stream.title }, description: err.to_s, exception: err)
+      return if @failing[key]
+      @failing[key] = true
+      activity(:error, _('%{title}を受信できませんでした') % { title: }, description: err.to_s, exception: err)
     end
   end
 
@@ -76,6 +90,18 @@ Plugin.create(:bluesky) do
       end
       messages
     }
+  end
+
+  # フィードやリストには、フォローしていない人の投稿も含まれるので、ホームとは違ってイベントは発生させない
+  def receive_feed(stream)
+    world = stream.world
+    received =
+      if stream.kind == 'feed'
+        world.get('app.bsky.feed.getFeed', feed: stream.source_uri, limit: 50)
+      else
+        world.get('app.bsky.feed.getListFeed', list: stream.source_uri, limit: 50)
+      end
+    received.next { |res| res[:feed].map { |item| build_feed_item(item, world) } }
   end
 
   def build_feed_item(item, world)
